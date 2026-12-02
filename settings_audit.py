@@ -11,7 +11,7 @@ TOTAL_TIME_BUDGET = 90
 MAX_BODY_BYTES = 2_000_000   
 CONCURRENCY = 5             
 REQUEST_DELAY = 0.2         
-USER_AGENT = "MarketingAuditBot/1.0 (SEO audit assignment)"
+USER_AGENT = "MarketingAuditBot/1.0"
 
 TRACKING_PARAM_PREFIXES = ("utm_",)
 TRACKING_PARAMS = {"gclid", "fbclid"}

@@ -1,0 +1,103 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>AI Marketing Intelligence Assistant - SEO Audit</title>
+<style>
+  body { font-family: system-ui, sans-serif; max-width: 960px; margin: 2rem auto; padding: 0 1rem; color: #1a1a1a; }
+  form { display: flex; gap: .5rem; flex-wrap: wrap; margin-bottom: 1rem; }
+  input[type=text] { flex: 1; min-width: 240px; padding: .5rem; }
+  input[type=number] { width: 5rem; padding: .5rem; }
+  button { padding: .5rem 1rem; cursor: pointer; }
+  .score { font-size: 3rem; font-weight: 700; }
+  table { border-collapse: collapse; width: 100%; margin: .5rem 0 1.5rem; }
+  th, td { border: 1px solid #ccc; padding: .4rem .6rem; text-align: left; vertical-align: top; }
+  .err { color: #b00020; font-weight: 600; }
+  .muted { color: #666; font-size: .9rem; }
+  .high { color: #b00020; } .medium { color: #b26a00; } .low { color: #2e7d32; }
+</style>
+</head>
+<body>
+<h1>SEO Audit</h1>
+<form id="f">
+  <input type="text" id="url" placeholder="https://example.com" required>
+  <input type="number" id="max" value="20" min="1" max="100" title="Max pages">
+  <button id="go" type="submit">Run audit</button>
+</form>
+<div id="status" class="muted"></div>
+<div id="out"></div>
+
+<script>
+const $ = (id) => document.getElementById(id);
+
+// Build DOM with textContent only, so nothing from a crawled site can inject HTML into this page.
+function el(tag, text, cls) {
+  const e = document.createElement(tag);
+  if (text !== undefined) e.textContent = text;
+  if (cls) e.className = cls;
+  return e;
+}
+
+function render(d) {
+  const out = $("out");
+  out.replaceChildren();
+  out.append(el("div", d.overall.score === null ? "n/a" : d.overall.score + " / 100  (grade " + d.overall.grade + ")", "score"));
+  out.append(el("div", d.site + " - " + d.crawl.pages_crawled + " pages crawled in " + d.crawl.elapsed_seconds + "s" +
+    (d.crawl.hit_page_cap ? " (page limit reached)" : ""), "muted"));
+
+  out.append(el("h2", "Metrics"));
+  const t = el("table");
+  const head = el("tr"); ["Metric", "Score", "Weight"].forEach((h) => head.append(el("th", h))); t.append(head);
+  for (const [name, b] of Object.entries(d.overall.breakdown)) {
+    const r = el("tr");
+    r.append(el("td", name), el("td", String(b.score)), el("td", b.effective_weight + "%"));
+    t.append(r);
+  }
+  out.append(t);
+
+  const rec = d.recommendations;
+  out.append(el("h2", "This week's actions"));
+  out.append(el("div", rec.source === "llm" ? "Written by the LLM from the crawler's findings." :
+    "Rule-based list. " + (rec.note || ""), "muted"));
+  const ol = el("ol");
+  rec.actions.forEach((a) => {
+    const li = el("li");
+    li.append(el("strong", "[" + a.severity + "] ", a.severity), document.createTextNode(a.action + " "),
+      el("span", "Why: " + a.why + " (effort: " + a.effort + ")", "muted"));
+    ol.append(li);
+  });
+  out.append(ol);
+
+  out.append(el("h2", "Findings"));
+  const ft = el("table");
+  const fh = el("tr"); ["Severity", "Finding", "Examples"].forEach((h) => fh.append(el("th", h))); ft.append(fh);
+  d.findings.forEach((f) => {
+    const r = el("tr");
+    r.append(el("td", f.severity, f.severity), el("td", f.title), el("td", f.examples.join("\n")));
+    ft.append(r);
+  });
+  out.append(ft);
+  out.append(el("details", undefined)).append(el("summary", "Raw JSON"));
+  const pre = el("pre", JSON.stringify(d, null, 2)); pre.style.overflow = "auto"; out.lastChild.append(pre);
+}
+
+$("f").addEventListener("submit", async (ev) => {
+  ev.preventDefault();
+  $("out").replaceChildren(); $("go").disabled = true;
+  $("status").className = "muted"; $("status").textContent = "Crawling... this can take up to a couple of minutes.";
+  try {
+    const res = await fetch("/api/audit/", {
+      method: "POST", headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({ url: $("url").value, max_pages: Number($("max").value) }),
+    });
+    const data = await res.json();
+    if (!res.ok) { $("status").className = "err"; $("status").textContent = data.error.code + ": " + data.error.detail; return; }
+    $("status").textContent = ""; render(data);
+  } catch (e) {
+    $("status").className = "err"; $("status").textContent = "Network error: " + e.message;
+  } finally { $("go").disabled = false; }
+});
+</script>
+</body>
+</html>
