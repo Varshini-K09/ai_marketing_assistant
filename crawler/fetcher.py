@@ -43,7 +43,19 @@ async def _read_capped(resp: httpx.Response) -> bytes | None:
     return b"".join(chunks)
 
 
-async def fetch(client: httpx.AsyncClient, url: str) -> FetchResult:
+async def fetch(
+    client: httpx.AsyncClient,
+    url: str,
+    method: str = "GET",
+    read_body: bool = True,
+    any_body: bool = False,
+) -> FetchResult:
+    """Fetch `url`, following redirects manually with an SSRF check on every hop.
+
+    method    -- "GET" or "HEAD" (HEAD is used by the link checker to save bandwidth)
+    read_body -- False = only status/headers are needed, never download the body
+    any_body  -- True = also read non-HTML bodies (needed for robots.txt, sitemaps)
+    """
     result = FetchResult(url=url, final_url=url)
     current = url
 
@@ -56,7 +68,7 @@ async def fetch(client: httpx.AsyncClient, url: str) -> FetchResult:
             return result
 
         try:
-            async with client.stream("GET", current) as resp:
+            async with client.stream(method, current) as resp:
                 result.status = resp.status_code
                 result.final_url = current
 
@@ -71,7 +83,7 @@ async def fetch(client: httpx.AsyncClient, url: str) -> FetchResult:
                     continue                   # go round the loop with the new URL
 
                 result.content_type = resp.headers.get("content-type", "")
-                if result.is_html:             # never download PDFs, images, etc.
+                if read_body and method != "HEAD" and (result.is_html or (any_body and resp.status_code == 200)):
                     body = await _read_capped(resp)
                     if body is None:
                         result.error = "too_large"
