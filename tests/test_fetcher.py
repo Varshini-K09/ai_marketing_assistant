@@ -96,3 +96,16 @@ def test_oversized_body_is_rejected(monkeypatch):
     respx.get("https://example.com/big").mock(return_value=httpx.Response(200, html="<html>" + "x" * 100))
     r = run_fetch("https://example.com/big")
     assert r.error == "too_large" and r.body == b""
+    
+def run_fetch(url, **kwargs):
+    async def go():
+        async with fetcher.make_client() as client:
+            return await fetcher.fetch(client, url, **kwargs)
+    return asyncio.run(go())
+
+
+@respx.mock
+def test_any_body_reads_plain_text_when_asked():
+    respx.get("https://example.com/robots.txt").mock(return_value=httpx.Response(200, text="User-agent: *"))
+    assert run_fetch("https://example.com/robots.txt", any_body=True).body == b"User-agent: *"
+    assert run_fetch("https://example.com/robots.txt").body == b""      # default: not downloaded
