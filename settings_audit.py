@@ -26,3 +26,6 @@ WEIGHTS = {
 assert sum(WEIGHTS.values()) == 100, "Metric weights must add up to 100"
 
 AI_BOTS = ["GPTBot", "OAI-SearchBot", "ClaudeBot", "PerplexityBot", "Google-Extended", "CCBot"]
+
+ROBOT_TOKEN = "MarketingAuditBot"   # the name robots.txt rules are matched against
+MAX_CRAWL_DELAY = 5                 # never let a robots.txt Crawl-delay stall us longer than this (seconds)
