@@ -14,11 +14,6 @@ _INDEX_NAMES = ("index.html", "index.htm", "index.php")
  
  
 def normalize_url(url: str) -> str:
-    """Dedupe key only (the original URL is still what gets fetched).
- 
-    Drops the fragment, lowercases scheme and host, and treats '/dir/index.html' as '/dir/'
-    so the homepage is not crawled twice as '/' and '/index.html'.
-    """
     parts = urlsplit(url)
     path = parts.path or "/"
     for name in _INDEX_NAMES:
