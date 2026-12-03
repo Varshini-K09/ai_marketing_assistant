@@ -1,67 +1,86 @@
-# AI Usage
+# AI usage
 
-This document explains where AI is used in this project, both inside the product and during development, and how its output is controlled and checked.
+This file explains where AI is used in this project, where it is deliberately **not** used, what went wrong in practice, and how failures are handled.
 
----
+## 1. Where AI is used in the product
 
-## 1. AI inside the product
+### The "This week's actions" list (Google Gemini)
 
-**Where:** The `ai_recommendations` app.
+After the crawl and analysis are finished, the tool sends the structured **findings** to Google Gemini and asks it to write a short, prioritised action list. Each action has:
 
-**What it does:** After the crawler and analyzer finish, the structured findings (issues found, affected pages, severity, current score) are sent to a language model. The model returns a short set of prioritised, plain-language recommendations for improving the site's search visibility.
+| Field | Meaning |
+|---|---|
+| `finding_id` | Which finding the action addresses (for example `title_issues`) |
+| `action` | What to do |
+| `why` | Why it matters |
+| `effort` | `low`, `medium` or `high` |
+| `severity` | `high`, `medium` or `low` |
+| `examples` | Example URLs from the finding |
 
-**What it does not do:**
-- It does not crawl or fetch pages.
-- It does not calculate metrics.
-- It does not decide the SEO score. The score comes from rule-based checks so results stay repeatable.
+**Inputs:** the findings produced by `seo_analyzer/` (titles, counts, fix hints, example URLs). The model is not given the raw HTML of the site.
 
-**Inputs and outputs:**
-- *Input:* a compact summary of the analyzer's findings, not raw page HTML.
-- *Output:* recommendations ranked by likely impact, each tied to a specific finding.
+**How it is called** (`ai_recommendations/llm_client.py`):
 
-**Configuration:** The provider, model name, and API key are set through environment variables (see `.env.example`). No keys are committed to the repository.
+- Gemini REST API through `httpx`, no SDK.
+- A system instruction from `ai_recommendations/prompt.py`.
+- JSON output requested (`responseMimeType: application/json`).
+- Temperature 0.2, so output is stable but not identical between runs.
+- 20-second timeout.
+- The API key is sent in a request header, never in the URL.
+- The model name comes from the `GEMINI_MODEL` environment variable.
 
-**Failure handling:** If the API call fails, times out, or no key is configured, the audit still completes. Issues and the score are shown without the AI-written section.
+## 2. Where AI is deliberately not used
 
----
+- **Scoring.** Metric scores, the overall score and the grade are calculated by code in `seo_analyzer/`. The same crawl always gives the same score.
+- **Findings and severity.** These come from fixed rules and priorities in `seo_analyzer/priorities.py`.
+- **Deciding what to crawl.** The crawler follows its own rules, and `robots.txt` is always obeyed.
 
-## 2. Guardrails
+The model only writes the wording of recommendations. If it is wrong, the scores and findings on the page are still correct.
 
-- **Grounding:** The prompt supplies only the audit's own findings and instructs the model to base advice on them rather than on assumptions about the site.
-- **Separation of facts and advice:** Numbers and issue counts always come from the analyzer and are displayed independently of the model's text.
-- **Data minimisation:** Only the summarised findings leave the application. No user credentials or unrelated data are sent.
-- **Review:** Recommendations are treated as suggestions. A person should check them before acting, especially for changes that affect live pages.
+## 3. Failure handling
 
----
+The call can fail in several ways. In every case the tool still returns a complete audit, using a **rule-based action list** built from the same findings.
 
-## 3. AI during development
+| Situation | What the dashboard shows |
+|---|---|
+| `GEMINI_API_KEY` missing | `no_api_key` |
+| HTTP error from Gemini | `llm_call_failed: HTTP <status> - <message from Google>` |
+| Timeout or network error | `llm_call_failed: <error type>` |
+| Response not in the expected shape | `llm_call_failed: bad_response (<error type>)` |
 
-AI assistants were used as a development aid for:
+`recommendations.source` is `"llm"` when Gemini wrote the list and `"rules"` when the fallback was used, so the origin of the text is always visible. The dashboard states it above the list.
 
-- Discussing design options and trade-offs (summarised in `DECISIONS.md`)
-- Drafting boilerplate and first versions of some functions
-- Suggesting test cases and edge cases
-- Reviewing and improving documentation wording
+## 4. What was observed
 
-**How it was handled:**
-- All generated code was read, run, and edited before being kept.
-- The scoring rules, the architecture, and the final structure of the project were my decisions.
-- Tests were run against the code regardless of where it originated.
+| Date | Observation |
+|---|---|
+| Dec 2026, first runs | Every audit silently used the fallback. The error shown was only `HTTPStatusError`. After the client was changed to show the status and Google's message, the cause was clear: HTTP 404, "this model is no longer available to new users". The model had been retired. |
+| Dec 2026, after the fix | The LLM list appeared on example.com, quotes.toscrape.com and python.org. It correctly ordered actions by severity and referenced the right finding ids. |
+| Quality problem 1 | The model often **drops the numeric targets**. The findings say "30-60 characters" and "70-160 characters", but the LLM wrote "appropriate length" and "target length". The rule-based text is more specific. |
+| Quality problem 2 | On python.org it described meta descriptions as "missing" when they were actually **too short and duplicated** across 26 pages. It was not given the duplicate-description information because no such finding exists yet (see DECISIONS.md, issue B). |
+| Quality problem 3 | The reasons ("why") are generic, for example "improves click-through rates", and do not mention the actual values on the site. |
+| Effort labels | The LLM labelled title and description fixes as "high" effort on quotes.toscrape.com but "low" on example.com. This is plausible (20 pages vs 1) but is the model's judgement, not a measured value. |
 
-> Note to self before submitting: edit this section so it matches exactly how you used AI tools. Name the tools and say which parts they helped with.
+## 5. Planned improvements
 
----
+1. **Tighter prompt.** Require the numeric targets from the finding's `fix` text, quote the current value (for example the actual title), and distinguish missing, too short, too long and duplicated.
+2. **More facts in the input.** Add duplicate meta descriptions and link-coverage numbers to the findings so the model does not have to guess.
+3. **Check the output.** Validate that each action's `finding_id` exists and that no finding is invented, and fall back to rules if not.
+4. **Keep both lists.** Consider showing the rule-based fix next to the LLM wording so the precise numbers are never lost.
 
-## 4. Known limitations
+## 6. AI assistance during development
 
-- Model output can be generic or occasionally wrong, so it is not a substitute for expert SEO review.
-- Responses can vary between runs even with identical input.
-- Quality depends on the detail of the findings passed in.
+An AI assistant (Claude) was used while building and debugging this project to review code, locate bugs and draft documentation. Examples from this project:
 
----
+- Finding that the dashboard's "Raw JSON" section crashed because `append()` returns nothing and cannot be chained.
+- Showing that the LLM failure was hidden by an overly generic error message, and proposing the fix that revealed the retired-model 404.
+- Proposing URL normalisation so `/` and `/index.html` are one page.
+- Drafting and restructuring the documentation files.
 
-## 5. Possible improvements
+All suggested code was run and checked locally before use. The assistant did not have access to the repository files or API keys directly, only to what was pasted into the chat.
 
-- Cache recommendations for unchanged audits to reduce cost and latency
-- Validate the model's response against a fixed schema
-- Add a lightweight feedback control so users can mark recommendations as useful or not
+## 7. Data and privacy
+
+- Only audit findings (page titles, counts, example URLs of the audited site) are sent to Gemini. No user data is collected by this tool.
+- API keys are kept in `.env`, which is git-ignored. If a key is ever shared outside that file, it is revoked and replaced.
+- Gemini's usage terms and data handling apply to what is sent. Do not audit sites whose content you are not permitted to share with a third-party API.

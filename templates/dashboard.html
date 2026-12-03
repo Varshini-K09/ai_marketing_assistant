@@ -16,6 +16,7 @@
   .err { color: #b00020; font-weight: 600; }
   .muted { color: #666; font-size: .9rem; }
   .high { color: #b00020; } .medium { color: #b26a00; } .low { color: #2e7d32; }
+  .ex { white-space: pre-line; word-break: break-all; }
 </style>
 </head>
 <body>
@@ -74,28 +75,37 @@ function render(d) {
   const fh = el("tr"); ["Severity", "Finding", "Examples"].forEach((h) => fh.append(el("th", h))); ft.append(fh);
   d.findings.forEach((f) => {
     const r = el("tr");
-    r.append(el("td", f.severity, f.severity), el("td", f.title), el("td", f.examples.join("\n")));
+    r.append(el("td", f.severity, f.severity), el("td", f.title), el("td", f.examples.join("\n"), "ex"));
     ft.append(r);
   });
   out.append(ft);
-  out.append(el("details", undefined)).append(el("summary", "Raw JSON"));
-  const pre = el("pre", JSON.stringify(d, null, 2)); pre.style.overflow = "auto"; out.lastChild.append(pre);
+
+  // Note: append() returns undefined, so it can't be chained. Build the element first, then attach it.
+  const details = el("details");
+  details.append(el("summary", "Raw JSON"));
+  const pre = el("pre", JSON.stringify(d, null, 2));
+  pre.style.overflow = "auto";
+  details.append(pre);
+  out.append(details);
 }
 
 $("f").addEventListener("submit", async (ev) => {
   ev.preventDefault();
   $("out").replaceChildren(); $("go").disabled = true;
   $("status").className = "muted"; $("status").textContent = "Crawling... this can take up to a couple of minutes.";
+  const fail = (msg) => { $("status").className = "err"; $("status").textContent = msg; };
   try {
-    const res = await fetch("/api/audit/", {
-      method: "POST", headers: { "Content-Type": "application/json" },
-      body: JSON.stringify({ url: $("url").value, max_pages: Number($("max").value) }),
-    });
-    const data = await res.json();
-    if (!res.ok) { $("status").className = "err"; $("status").textContent = data.error.code + ": " + data.error.detail; return; }
-    $("status").textContent = ""; render(data);
-  } catch (e) {
-    $("status").className = "err"; $("status").textContent = "Network error: " + e.message;
+    let res, data;
+    try {
+      res = await fetch("/api/audit/", {
+        method: "POST", headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ url: $("url").value, max_pages: Number($("max").value) }),
+      });
+      data = await res.json();
+    } catch (e) { fail("Request failed: " + e.message); return; }
+    if (!res.ok) { fail((data.error?.code || res.status) + ": " + (data.error?.detail || "unknown error")); return; }
+    $("status").textContent = "";
+    try { render(data); } catch (e) { fail("Display error: " + e.message); console.error(e); }
   } finally { $("go").disabled = false; }
 });
 </script>

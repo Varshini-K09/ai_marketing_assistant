@@ -34,6 +34,9 @@ class AuditView(APIView):
         except InvalidURLError as exc:
             return error_response(exc.code, exc.detail)
         except Exception:
+            import traceback
+            traceback.print_exc()
             log.exception("audit crashed")
             return error_response("audit_failed", "The audit failed unexpectedly. Please try again.")
         return Response(result)
+    
